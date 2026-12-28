@@ -166,6 +166,16 @@ const save=()=>{try{localStorage.setItem('pp-tennis',JSON.stringify(sv))}catch(e
 /* ---------- 音效 ---------- */
 let ac;
 function snd(f,d=.1,type='sine',v=.15,to){if(!ac||sv.mute||G.bot)return;const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;o.type=type;o.frequency.setValueAtTime(f,t);if(to)o.frequency.exponentialRampToValueAtTime(to,t+d);g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g).connect(ac.destination);o.start();o.stop(t+d)}
+let nz;
+function noise(d,f,v,q=1){if(!ac||sv.mute||G.bot)return;if(!nz){nz=ac.createBuffer(1,ac.sampleRate*.3,ac.sampleRate);const a=nz.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=Math.random()*2-1}
+  const o=ac.createBufferSource(),b=ac.createBiquadFilter(),g=ac.createGain(),t=ac.currentTime;o.buffer=nz;b.type='bandpass';b.frequency.value=f;b.Q.value=q;g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(b).connect(g).connect(ac.destination);o.start();o.stop(t+d)}
+const whoosh=()=>noise(.13,900,.16,.7);
+/* 玩家擊中：停頓、震動、閃光、音效 */
+function impact(b,k,pow){
+  G.stop=calm?0:.035+.04*pow;G.shake=calm?0:2+5*pow;G.hitAt={x:b.x,y:b.y,z:b.z,t:0,p:pow,c:SH[k].c};
+  noise(.07,1500+700*pow,.55+.3*pow,.8);snd(150+60*pow,.13,'sine',.4,60);
+  try{navigator.vibrate?.(Math.round(12+22*pow))}catch(e){}
+}
 const tune=a=>a.forEach((f,i)=>setTimeout(()=>snd(f,.2,'triangle',.14),i*110));
 function wake(){try{ac=ac||new AudioContext();ac.resume()}catch(e){}}
 
@@ -198,7 +208,7 @@ function newPoint(second){
   const put=(p,x,y,hy)=>{if(p){p.x=x;p.y=y;p.hy=hy}};
   put(a,D*sgn*(G.dbl?2.4:1.1),-D*12.15,12.1);put(b,-D*sgn*3,D*12.4,12.1);
   if(G.dbl){put(mate(a),-D*sgn*2.5,-D*3.6,3.6);put(mate(b),D*sgn*2.5,D*6.6,4.2)}
-  for(const p of G.ps){p.vx=p.vy=0;p.sw=null;p.cool=0;p.plan=null;p.re=0}
+  for(const p of G.ps){p.vx=p.vy=0;p.sw=p.next=null;p.cool=0;p.plan=null;p.re=0}
   G.server=a;G.rcv=b;G.cl=null;G.emo=null;
   G.box=-D*sgn;G.ball=null;G.trail=[];G.rally=0;G.st='serve';G.t=0;
   hud();
@@ -222,7 +232,7 @@ function serveHit(p,q){
   const pw={flat:1.12,top:1.12,slice:1.3,lob:1.4}[k]*(l?l.pow:.8+.2*q)*(.88+.12*p.st/100)*(G.flt?.9:1)*(hot?HOT.v:1);
   if(bad)ty=D*rnd(8,7);
   spend(p,SH[k].cost*.7);b.z=Math.max(b.z,2.3);
-  launch(p,k,tx,ty,pw,{serve:true,hot,net:bad&&Math.random()<.4});G.st='rally';if(hot){burst(b.x,b.y,b.z,'#e9f24d',14);snd(880,.25,'triangle',.16,1320)}
+  launch(p,k,tx,ty,pw,{serve:true,hot,net:bad&&Math.random()<.4});G.st='rally';if(!l)impact(b,k,hot?1:q*.6);if(hot){burst(b.x,b.y,b.z,'#e9f24d',14);snd(880,.25,'triangle',.16,1320)}
 }
 /* 擊球：q 為時機品質 0–1 */
 function strike(p,k,q){
@@ -247,7 +257,7 @@ function strike(p,k,q){
   spend(p,s.cost);
   launch(p,k,tx,ty,(smash?1.25:1)*(l?l.pow:.82+.18*q)*(1-tired*.14),{net,smash});
   G.stats.rally=Math.max(G.stats.rally,G.rally);
-  if(!l){G.stats.hits++;const pf=q>=.95;if(pf)G.stats.perf++;pop((smash?'殺球！':pf?'完美':q>.65?'不錯':G.late?'太晚':'太早')+' '+s.n);if(pf)burst(b.x,b.y,b.z,s.c,8)}
+  if(!l){G.stats.hits++;const pf=q>=.95;if(pf)G.stats.perf++;pop((smash?'殺球！':pf?'完美':q>.65?'不錯':G.late?'太晚':'太早')+' '+s.n);burst(b.x,b.y,b.z,s.c,pf?10:4);impact(b,k,smash?1:pf?.75:q*.5)}
 }
 /* 預測最佳擊球點 */
 function path(t0){const b={...G.ball},R=[];for(let t=0;t<4;t+=1/60){fly(b,1/60);if(b.n>1)break;if(b.y*-dir(t0)>0)R.push({t,x:b.x,y:b.y,z:b.z,vz:b.vz,n:b.n});if(Math.abs(b.y)>16)break}return R}
@@ -311,21 +321,27 @@ function swing(k){
   if(G.paused||G.bot)return;const p=G.me,mine=G.server===p;
   if(G.st==='serve'&&mine){if(G.t>.25)toss(p,k);return}
   if(G.st==='toss'&&mine){if(G.t<.15)return;G.tk=k;const e=Math.abs(G.t-.6),q=cl(1.12-e*2.6,0,1);G.stats.hits++;if(q>=.95)G.stats.perf++;pop(q>=.95?'完美發球！球速 +10%':(q>.6?'不錯':G.t<.6?'太早':'太晚')+'發球');serveHit(p,q);return}
-  if(G.st==='rally'&&!p.sw&&p.cool<=0&&G.ball.by===1&&!(G.ball.serve&&G.rcv!==p))p.sw={k,t:0};
+  if(G.st==='serve'||G.st==='toss')return;
+  const b=G.ball,live=G.st==='rally'&&b.by===1&&!(b.serve&&G.rcv!==p);
+  if(!live){if(p.anim<=.1){p.anim=.32;whoosh()}return}          // 沒球可打也會空揮，按了一定有動作
+  if(p.cool>0){p.next={k,t:0};return}                          // 收拍中先記住，馬上接著揮
+  const eta=b.vy<0?(p.y-b.y)/b.vy:0,bx=b.x+b.vx*cl(eta,0,1.5);
+  p.side=bx>=p.x?1:-1;p.sw={k,t:0,re:p.sw?(p.sw.re||0)+1:0};whoosh();   // 太早按可以重按，重按就不算完美
 }
 function mine(dt){
   const p=G.me,b=G.ball,a=input();
   if(G.st==='serve'||G.st==='toss'){if(G.server===p){const s=-G.box,hi=G.dbl?5.2:3.8;if(G.st==='serve')p.x=cl(p.x+a.x*3*dt,s>0?.3:-hi,s>0?hi:-.3)}else move(p,a.x,a.y,dt);return}
   if(G.st!=='rally'){move(p,a.x*.5,a.y*.5,dt);return}
   move(p,a.x,a.y,dt);p.cool-=dt;
-  if(b.by===0)p.sw=null;
+  if(b.by===0)p.sw=p.next=null;
+  if(p.next&&p.cool<=0){p.sw={...p.next,re:1};p.next=null}
   if(!p.sw)return;const s=p.sw;s.t+=dt;
   const can=!(b.serve&&b.n===0)&&b.by===1&&reach(p,b,1.75);
   if(can&&(b.y<=p.y+.55||s.t>.5)){
     const late=b.y<p.y-.35&&s.t<.04;G.late=late;
     const q=cl((late?.6:s.t<=.3?1:1-(s.t-.3)*2)-(Math.abs(b.x-p.x)>1.15?.15:0),.1,1);
-    const k=s.k;p.sw=null;p.cool=.15;strike(p,k,q);
-  }else if(s.t>.62){p.sw=null;p.cool=.3;p.anim=.32;snd(160,.12,'sine',.08,80)}
+    const k=s.k;p.sw=null;p.cool=.15;strike(p,k,s.re?Math.min(q,.85):q);
+  }else if(s.t>.62){p.sw=null;p.cool=.12;p.anim=.32;whoosh();pop(b.y>p.y+1.25?'太早揮了':'差一點，沒碰到球')}
 }
 /* ---------- 判定 ---------- */
 const CHEER=['沒關係！','下一球加油！','有我在！','我們可以的！','別急，慢慢來'];
@@ -421,7 +437,8 @@ sk.addEventListener('pointerdown',e=>{sid=e.pointerId;sk.setPointerCapture(sid);
 sk.addEventListener('pointermove',e=>{if(e.pointerId===sid)sm(e)});
 for(const n of['pointerup','pointercancel'])sk.addEventListener(n,()=>{sid=null;joy.x=joy.y=0;knob.style.transform=''});
 $('pad').innerHTML=POS.map(p=>`<button id="b-${p}"></button>`).join('');
-POS.forEach(p=>{const b=$('b-'+p);b.addEventListener('pointerdown',e=>{e.preventDefault();press(p)});b.addEventListener('contextmenu',e=>e.preventDefault())});
+$('pad').addEventListener('pointerdown',e=>{e.preventDefault();const r=$('pad').getBoundingClientRect();let x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2;if(rot)[x,y]=[y,-x];press(Math.abs(x)>Math.abs(y)?x>0?'right':'left':y>0?'down':'up')});
+$('pad').addEventListener('contextmenu',e=>e.preventDefault());
 function pads(){const g=[...(navigator.getGamepads?.()||[])].find(Boolean);if(!g){gpv={x:0,y:0};return}
   const z=v=>Math.abs(v)<.2?0:v,B=i=>g.buttons[i]?.pressed;gpv={x:z(g.axes[0]||0)+(B(15)?1:0)-(B(14)?1:0),y:-z(g.axes[1]||0)+(B(12)?1:0)-(B(13)?1:0)};
   [[3,'up'],[2,'left'],[1,'right'],[0,'down']].forEach(([i,p])=>{if(B(i)&&!gpb[i]&&!G.bot&&!G.paused)press(p);gpb[i]=B(i)});if(B(9)&&!gpb[9]&&!G.bot&&G.st!=='end')pause(!G.paused);gpb[9]=B(9)}
@@ -623,7 +640,9 @@ function human(g,px,py,s,k,m={}){
     pth([-.24,-1.22,0,-1.26,.24,-1.22,.22,-1,.27,-.8,0,-.74,-.27,-.8,-.22,-1,-.24,-1.22]);S('#c5b1ab');
   }
   });
-  arm(sd,m.anim?-2+(1-m.anim/.32)*3.2:.5,1);
+  if(m.anim>.06){ // 揮拍殘影
+    const e=-2+(1-m.anim/.32)*3.2;g.save();g.translate(sd*.28,(boy?-1.2:-1.12)*.72);g.scale(sd,1);g.lineCap='butt';for(let i=0;i<5;i++){g.strokeStyle=`rgba(255,255,255,${.55-i*.1})`;g.lineWidth=.42;g.beginPath();g.arc(0,0,1,Math.max(-2.2,e-.22*(i+1)),Math.max(-2.2,e-.22*i));g.stroke()}g.restore()}
+  arm(sd,m.anim?-2+(1-m.anim/.32)*3.2:.5-2.5*(m.wind||0),1);
   // 頭部放大，與動物同比例
   if(boy){g.translate(0,.49);g.scale(1,1.05)}else{g.translate(0,.18);g.scale(1.04,.97)}
   if(boy){
@@ -666,7 +685,7 @@ function mood(dt){
 }
 function burst(x,y,z,col,n){if(!calm)for(let i=0;i<n;i++)G.fx.push({x,y,z,vx:rnd(4,-4),vz:rnd(4,-1),l:.5,c:col})}
 function actor(p){
-  const[x,y,u]=pj(p.x,p.y),mv=Math.hypot(p.vx,p.vy)>.6,hop=p.joy?Math.abs(Math.sin(p.joy*9))*.28:0,o={side:p.t?-p.side:p.side,anim:p.anim,run:mv?p.run:0,hop};
+  const[x,y,u]=pj(p.x,p.y),mv=Math.hypot(p.vx,p.vy)>.6,hop=p.joy?Math.abs(Math.sin(p.joy*9))*.28:0,o={side:p.t?-p.side:p.side,anim:p.anim,wind:p.sw?Math.min(1,p.sw.t/.06):0,run:mv?p.run:0,hop};
   ell(c,x,y,u*.75,u*.24,'#40203f4d');
   if(p.t)critter(c,x,y+u*.05,u*1.42,p.look,{...o,glad:p.joy>0,sad:G.T[0][0].joy>0});
   else{const j=(p.joy>0||G.emo&&G.emo.sad)&&G.st!=='rally';if(j)front(p.look,x,y,u*1.25,hop);else human(c,x,y+u*.05,u*1.25,p.look,o);
@@ -687,7 +706,9 @@ function net(){
   c.strokeStyle='#40203f';c.lineWidth=Math.max(3,u*.14);for(const p of[a,b]){c.beginPath();c.moveTo(p[0],p[1]);c.lineTo(p[0],t[1]-2);c.stroke()}
 }
 function draw(dt){
-  c.setTransform(1,0,0,1,0,0);c.drawImage(bg,0,0);c.setTransform(dpr,0,0,dpr,0,0);
+  c.setTransform(1,0,0,1,0,0);c.drawImage(bg,0,0);
+  let sx=0,sy=0;if(G.shake>.2){sx=rnd(G.shake,-G.shake)*dpr*.6;sy=rnd(G.shake,-G.shake)*dpr*.6;c.drawImage(bg,sx,sy);G.shake*=Math.exp(-dt*16)}
+  c.setTransform(dpr,0,0,dpr,sx,sy);
   // 場邊加油的另一半
   if(!G.dbl){ const[x,y,u]=pj(8.4,.2),j=G.me.joy,hop=j?Math.abs(Math.sin(j*10))*.35:0;ell(c,x,y,u*1.05,u*.3,'#40203f40');
     front(YK[1-sv.who],x,y,u*1.7,hop);
@@ -698,6 +719,8 @@ function draw(dt){
   // 來球落點：落地前顯示預測位置，外圈縮到中心時落地
   if(!G.bot&&G.st==='rally'&&b.by===1&&b.n===0){const q=landing();if(q&&q.y<0){const[x,y,u]=pj(q.x,q.y),r=.42+q.t*1.3;c.lineWidth=3;c.strokeStyle='#40203f';const pl=G.dbl&&(G.cl?G.cl===G.pal:b.serve&&G.rcv===G.pal);if(pl){c.font='16px Huninn,sans-serif';c.textAlign='center';c.lineWidth=4;c.strokeText('隊友',x,y+u*.5+20);c.fillStyle='#fff';c.fillText('隊友',x,y+u*.5+20);c.lineWidth=3}c.fillStyle=pl?'#ff9ab0':'#e9f24d';c.beginPath();c.ellipse(x,y,u*.42,u*.21,0,0,7);c.fill();c.stroke();c.strokeStyle='#fff';c.beginPath();c.ellipse(x,y,u*r,u*r*.5,0,0,7);c.stroke()}}
   const Z=[...G.ps.map(p=>[p.y,()=>actor(p)]),[0,net]];if(b)Z.push([b.y,drawBall]);Z.sort((a,b)=>b[0]-a[0]).forEach(z=>z[1]());mood(dt);
+  const hi=G.hitAt;if(hi&&hi.t<.2){hi.t+=dt;const[x,y,u]=pj(hi.x,hi.y,hi.z),k=hi.t/.2,R=u*(.35+k*(.7+hi.p));c.globalAlpha=1-k;c.lineCap='round';c.strokeStyle='#fff';c.lineWidth=5*(1-k)+1;c.beginPath();c.arc(x,y,R*.6,0,7);c.stroke();
+    c.strokeStyle=hi.c;for(let i=0;i<8;i++){const a=i*.785+.3;c.beginPath();c.moveTo(x+Math.cos(a)*R*.75,y+Math.sin(a)*R*.75);c.lineTo(x+Math.cos(a)*R*1.25,y+Math.sin(a)*R*1.25);c.stroke()}c.globalAlpha=1}
   if(G.st==='toss'&&!G.bot&&G.server===G.me){const[x,y,u]=pj(G.ball.x,G.ball.y,2.95),e=Math.abs(G.t-.6);c.lineWidth=4;c.strokeStyle=e<.06?'#e9f24d':'#fff';c.beginPath();c.arc(x,y,u*(.3+Math.max(0,.6-G.t)*2.4),0,7);c.stroke();c.lineWidth=2;c.beginPath();c.arc(x,y,u*.3,0,7);c.stroke()}
   G.fx=G.fx.filter(f=>(f.l-=dt)>0);for(const f of G.fx){f.x+=f.vx*dt;f.z+=f.vz*dt;f.vz-=4*dt;const[x,y,u]=pj(f.x,f.y,f.z);c.globalAlpha=Math.min(1,f.l*2);f.h?heart(x,y,u*.45,f.c):ell(c,x,y,u*.09,u*.09,f.c);c.globalAlpha=1}
   if(!G.bot){for(const p of G.ps){const e=$('e'+p.t+p.k),v=p.st;e.firstChild.style.width=v+'%';e.className='st'+(v<25?' low':v<55?' mid':'')}
@@ -706,7 +729,8 @@ function draw(dt){
 let last=0,acc=0;
 function loop(n){
   const dt=Math.min(.05,(n-last)/1000||0);last=n;pads();
-  if(!G.paused){acc+=dt;while(acc>=1/120){step(1/120);acc-=1/120}if(G.ball&&!G.ball.toss&&!G.ball.dead){G.trail.push([G.ball.x,G.ball.y,G.ball.z]);if(G.trail.length>16)G.trail.shift()}}
+  if(!G.paused&&G.stop>0)G.stop-=dt;
+  else if(!G.paused){acc+=dt;while(acc>=1/120){step(1/120);acc-=1/120}if(G.ball&&!G.ball.toss&&!G.ball.dead){G.trail.push([G.ball.x,G.ball.y,G.ball.z]);if(G.trail.length>16)G.trail.shift()}}
   draw(G.paused?0:dt);requestAnimationFrame(loop);
 }
 addEventListener('resize',fit);
